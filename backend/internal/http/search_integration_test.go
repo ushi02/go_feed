@@ -54,6 +54,7 @@ func TestSearch(t *testing.T) {
 	addEntry(t, pool, "日常", "今天在海边听到了鲸鱼歌声")
 	addEntry(t, pool, "鲸鱼和海豚", "")
 	addEntry(t, pool, "Learning Golang channels", "")
+	addEntry(t, pool, "山间旅行", "")
 
 	dead := insertFeed(t, "https://whale-dead.example/feed", true, future)
 	database.Model(&dead).Update("disabled_at", time.Now().UTC())
@@ -104,7 +105,14 @@ func TestSearch(t *testing.T) {
 		}
 	})
 	t.Run("search operators in input are harmless", func(t *testing.T) {
-		alice.search(`鲸鱼歌声 -"(*`)
+		if got := resultTitles(alice.search(`鲸鱼歌声 -"(*`)); !equal(got, []string{"关于鲸鱼歌声的研究", "日常"}) {
+			t.Fatalf("got %v", got)
+		}
+	})
+	t.Run("single Chinese character", func(t *testing.T) {
+		if got := resultTitles(alice.search("山")); !equal(got, []string{"山间旅行"}) {
+			t.Fatalf("got %v", got)
+		}
 	})
 	t.Run("empty query", func(t *testing.T) {
 		alice.do("GET", "/api/search?q=%20", nil, 400, nil)

@@ -20,3 +20,9 @@ type Result struct {
 }
 
 var ErrEmptyQuery = errors.New("empty query")
+
+// Criteria requires every term to match, with at most Limit results.
+type Criteria struct {
+	Terms []string
+	Limit int
+}
