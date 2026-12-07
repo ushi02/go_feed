@@ -4,19 +4,16 @@ import (
 	"context"
 	"time"
 
-	"github.com/ushi02/go_feed/backend/internal/entry"
 	"github.com/ushi02/go_feed/backend/internal/fetcher"
-	"gorm.io/gorm"
 )
 
 type Service struct {
-	repo    *Repo
-	entries *entry.Repo
-	feeds   FeedClient
+	repo  *Repo
+	feeds FeedClient
 }
 
-func NewService(repo *Repo, entries *entry.Repo, feeds FeedClient) *Service {
-	return &Service{repo: repo, entries: entries, feeds: feeds}
+func NewService(repo *Repo, feeds FeedClient) *Service {
+	return &Service{repo: repo, feeds: feeds}
 }
 
 func (s *Service) Discover(ctx context.Context, raw string) ([]fetcher.Candidate, error) {
@@ -80,25 +77,24 @@ func (s *Service) Subscribe(ctx context.Context, userID uint64, rawURL string, f
 		return Subscription{}, InvalidURLError{err}
 	}
 	var sub Subscription
-	err = s.repo.Transaction(ctx, func(tx *gorm.DB) error {
-		subs, entries := s.repo.WithTx(tx), s.entries.WithTx(tx)
-		feed, err := subs.LockFeed(ctx, canonical)
+	err = s.repo.WithinTransaction(ctx, func(tx Transaction) error {
+		feed, err := tx.LockFeed(ctx, canonical)
 		if err != nil {
 			return err
 		}
-		already, err := subs.IsSubscribed(ctx, userID, feed.ID)
+		already, err := tx.IsSubscribed(ctx, userID, feed.ID)
 		if err != nil {
 			return err
 		}
 		if already {
 			return ErrAlreadySubscribed
 		}
-		subscribers, err := subs.CountSubscribers(ctx, feed.ID)
+		subscribers, err := tx.CountSubscribers(ctx, feed.ID)
 		if err != nil {
 			return err
 		}
 		sub = Subscription{UserID: userID, FeedID: feed.ID, FolderID: folderID}
-		created, err := add(ctx, subs, entries, &sub, feed)
+		created, err := add(ctx, tx, &sub, feed)
 		if err != nil {
 			return err
 		}
@@ -107,7 +103,7 @@ func (s *Service) Subscribe(ctx context.Context, userID uint64, rawURL string, f
 		}
 		// Fetch now if nobody was reading it yet, or if it was judged dead.
 		if subscribers == 0 || feed.DisabledAt != nil {
-			return subs.ScheduleNow(ctx, feed.ID)
+			return tx.ScheduleNow(ctx, feed.ID)
 		}
 		return nil
 	})
@@ -115,13 +111,13 @@ func (s *Service) Subscribe(ctx context.Context, userID uint64, rawURL string, f
 }
 
 // add creates the subscription and, for a feed fetched before, delivers its backlog.
-func add(ctx context.Context, subs *Repo, entries *entry.Repo, sub *Subscription, feed Feed) (bool, error) {
-	created, err := subs.CreateSubscription(ctx, sub)
+func add(ctx context.Context, tx Transaction, sub *Subscription, feed Feed) (bool, error) {
+	created, err := tx.CreateSubscription(ctx, sub)
 	if err != nil || !created {
 		return created, err
 	}
 	if feed.Initialized {
-		return true, entries.Backfill(ctx, feed.ID, &sub.UserID)
+		return true, tx.Backfill(ctx, feed.ID, sub.UserID)
 	}
 	return true, nil
 }
@@ -138,16 +134,15 @@ func (s *Service) Move(ctx context.Context, userID, id uint64, folderID *uint64)
 }
 
 func (s *Service) Unsubscribe(ctx context.Context, userID, id uint64) error {
-	return s.repo.Transaction(ctx, func(tx *gorm.DB) error {
-		subs := s.repo.WithTx(tx)
-		sub, err := subs.FindSubscription(ctx, userID, id)
+	return s.repo.WithinTransaction(ctx, func(tx Transaction) error {
+		sub, err := tx.FindSubscription(ctx, userID, id)
 		if err != nil {
 			return err
 		}
-		if err := s.entries.WithTx(tx).RemoveFeed(ctx, userID, sub.FeedID); err != nil {
+		if err := tx.RemoveFeed(ctx, userID, sub.FeedID); err != nil {
 			return err
 		}
-		return subs.DeleteSubscription(ctx, &sub)
+		return tx.DeleteSubscription(ctx, &sub)
 	})
 }
 
@@ -168,8 +163,7 @@ func (s *Service) Refresh(ctx context.Context, userID, id uint64) error {
 // Import subscribes to every feed in an OPML file. Bad URLs and feeds the user
 // already has are counted as skipped.
 func (s *Service) Import(ctx context.Context, userID uint64, items []ImportItem) (added, skipped int, err error) {
-	err = s.repo.Transaction(ctx, func(tx *gorm.DB) error {
-		subs, entries := s.repo.WithTx(tx), s.entries.WithTx(tx)
+	err = s.repo.WithinTransaction(ctx, func(tx Transaction) error {
 		folderIDs := map[string]*uint64{}
 		for _, item := range items {
 			canonical, err := fetcher.Canonical(item.URL)
@@ -182,7 +176,7 @@ func (s *Service) Import(ctx context.Context, userID uint64, items []ImportItem)
 				if id, ok := folderIDs[item.Folder]; ok {
 					folderID = id
 				} else {
-					id, err := subs.FolderID(ctx, userID, item.Folder)
+					id, err := tx.FolderID(ctx, userID, item.Folder)
 					if err != nil {
 						return err
 					}
@@ -190,11 +184,11 @@ func (s *Service) Import(ctx context.Context, userID uint64, items []ImportItem)
 					folderIDs[item.Folder] = folderID
 				}
 			}
-			feed, err := subs.LockFeed(ctx, canonical)
+			feed, err := tx.LockFeed(ctx, canonical)
 			if err != nil {
 				return err
 			}
-			created, err := add(ctx, subs, entries, &Subscription{UserID: userID, FeedID: feed.ID, FolderID: folderID}, feed)
+			created, err := add(ctx, tx, &Subscription{UserID: userID, FeedID: feed.ID, FolderID: folderID}, feed)
 			if err != nil {
 				return err
 			}
@@ -203,7 +197,7 @@ func (s *Service) Import(ctx context.Context, userID uint64, items []ImportItem)
 				continue
 			}
 			added++
-			if err := subs.ScheduleNow(ctx, feed.ID); err != nil {
+			if err := tx.ScheduleNow(ctx, feed.ID); err != nil {
 				return err
 			}
 		}

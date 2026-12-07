@@ -17,11 +17,6 @@ func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db} }
 // WithTx returns a Repo that runs its queries inside tx.
 func (r *Repo) WithTx(tx *gorm.DB) *Repo { return &Repo{db: tx} }
 
-// Transaction runs fn in one database transaction. Other repos join it with WithTx(tx).
-func (r *Repo) Transaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
-	return r.db.WithContext(ctx).Transaction(fn)
-}
-
 func (r *Repo) ListFolders(ctx context.Context, userID uint64) ([]Folder, error) {
 	var folders []Folder
 	err := r.db.WithContext(ctx).Where("user_id = ?", userID).Order("name").Find(&folders).Error

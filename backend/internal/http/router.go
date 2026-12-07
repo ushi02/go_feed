@@ -30,7 +30,7 @@ func NewRouter(db *gorm.DB, llmClient llm.Client) *gin.Engine {
 	entryRepo := entry.NewRepo(db)
 	accSvc := account.NewService(account.NewRepo(db))
 	acc := account.NewHandler(accSvc)
-	subSvc := subscription.NewService(subscription.NewRepo(db), entryRepo, fetcher.Client{})
+	subSvc := subscription.NewService(subscription.NewRepo(db), fetcher.Client{})
 	sub := subscription.NewHandler(subSvc)
 	ent := entry.NewHandler(entry.NewService(entryRepo))
 	srchSvc := search.NewService(search.NewRepo(db))

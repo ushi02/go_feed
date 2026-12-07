@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/ushi02/go_feed/backend/internal/entry"
 	"github.com/ushi02/go_feed/backend/internal/fetcher"
 	"github.com/ushi02/go_feed/backend/internal/subscription"
 )
@@ -33,7 +32,7 @@ func TestVerifyFeed(t *testing.T) {
 	}))
 	t.Cleanup(site.Close)
 
-	svc := subscription.NewService(subscription.NewRepo(database), entry.NewRepo(database), fetcher.Client{})
+	svc := subscription.NewService(subscription.NewRepo(database), fetcher.Client{})
 	alice := newClient(t, "verify-alice")
 	var aliceID uint64
 	database.Table("users").Where("username = ?", "verify-alice").Pluck("id", &aliceID)
