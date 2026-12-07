@@ -59,3 +59,9 @@ type ListQuery struct {
 const NewSubscriptionBacklog = 20
 
 var ErrNotFound = errors.New("not found")
+
+// StateChange expresses user intent; nil leaves that state unchanged.
+type StateChange struct {
+	Read    *bool
+	Starred *bool
+}

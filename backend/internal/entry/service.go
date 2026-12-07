@@ -3,8 +3,6 @@ package entry
 import (
 	"context"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 type Service struct{ repo *Repo }
@@ -42,23 +40,7 @@ func (s *Service) UpdateState(ctx context.Context, userID, entryID uint64, read,
 	if !ok {
 		return ErrNotFound
 	}
-	now := time.Now().UTC()
-	updates := map[string]any{}
-	if read != nil {
-		if *read {
-			updates["read_at"] = gorm.Expr("COALESCE(read_at, ?)", now)
-		} else {
-			updates["read_at"] = nil
-		}
-	}
-	if starred != nil {
-		if *starred {
-			updates["starred_at"] = now
-		} else {
-			updates["starred_at"] = nil
-		}
-	}
-	return s.repo.UpdateState(ctx, userID, entryID, updates)
+	return s.repo.UpdateState(ctx, userID, entryID, StateChange{Read: read, Starred: starred}, time.Now().UTC())
 }
 
 func (s *Service) MarkRead(ctx context.Context, userID uint64, subscriptionID, folderID *uint64) error {

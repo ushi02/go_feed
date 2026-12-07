@@ -84,7 +84,23 @@ func (r *Repo) Delivered(ctx context.Context, userID, entryID uint64) (bool, err
 	return n == 1, err
 }
 
-func (r *Repo) UpdateState(ctx context.Context, userID, entryID uint64, updates map[string]any) error {
+// UpdateState preserves the first read timestamp atomically, even on repeated reads.
+func (r *Repo) UpdateState(ctx context.Context, userID, entryID uint64, change StateChange, now time.Time) error {
+	updates := map[string]any{}
+	if change.Read != nil {
+		if *change.Read {
+			updates["read_at"] = gorm.Expr("COALESCE(read_at, ?)", now)
+		} else {
+			updates["read_at"] = nil
+		}
+	}
+	if change.Starred != nil {
+		if *change.Starred {
+			updates["starred_at"] = now
+		} else {
+			updates["starred_at"] = nil
+		}
+	}
 	return r.db.WithContext(ctx).Model(&UserEntry{}).Where("user_id = ? AND entry_id = ?", userID, entryID).Updates(updates).Error
 }
 
