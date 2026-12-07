@@ -11,6 +11,7 @@ import (
 	"github.com/ushi02/go_feed/backend/internal/account"
 	"github.com/ushi02/go_feed/backend/internal/chat"
 	"github.com/ushi02/go_feed/backend/internal/entry"
+	"github.com/ushi02/go_feed/backend/internal/fetcher"
 	"github.com/ushi02/go_feed/backend/internal/llm"
 	"github.com/ushi02/go_feed/backend/internal/middleware"
 	"github.com/ushi02/go_feed/backend/internal/search"
@@ -29,7 +30,7 @@ func NewRouter(db *gorm.DB, llmClient llm.Client) *gin.Engine {
 	entryRepo := entry.NewRepo(db)
 	accSvc := account.NewService(account.NewRepo(db))
 	acc := account.NewHandler(accSvc)
-	subSvc := subscription.NewService(subscription.NewRepo(db), entryRepo)
+	subSvc := subscription.NewService(subscription.NewRepo(db), entryRepo, fetcher.Client{})
 	sub := subscription.NewHandler(subSvc)
 	ent := entry.NewHandler(entry.NewService(entryRepo))
 	srchSvc := search.NewService(search.NewRepo(db))

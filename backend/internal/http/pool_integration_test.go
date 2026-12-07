@@ -24,7 +24,7 @@ func TestImportPoolIdempotent(t *testing.T) {
 		if err := tx.Create(&existing).Error; err != nil {
 			t.Fatal(err)
 		}
-		svc := subscription.NewService(subscription.NewRepo(tx), nil)
+		svc := subscription.NewService(subscription.NewRepo(tx), nil, fetcher.Client{})
 		imported, _, err := svc.ImportPool(context.Background())
 		if err != nil {
 			t.Fatal(err)
