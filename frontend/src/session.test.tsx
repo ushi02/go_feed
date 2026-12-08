@@ -57,7 +57,7 @@ it.each(['bob', 'alice'])('clears reader state when logging back in as %s', asyn
   await screen.findByRole('heading', { name: 'alice article' })
   fireEvent.click(screen.getByRole('button', { name: 'alice folder' }))
   fireEvent.click(within(document.querySelector('.filterbar') as HTMLElement).getByRole('button', { name: t.filterStarred }))
-  fireEvent.click(screen.getByRole('heading', { name: 'alice article' }).closest('button')!)
+  fireEvent.click((await screen.findByRole('heading', { name: 'alice article' })).closest('button')!)
   await screen.findByText('Alice private body')
   const search = screen.getByPlaceholderText(t.searchPlaceholder)
   fireEvent.change(search, { target: { value: 'private query' } })

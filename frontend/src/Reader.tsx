@@ -1,19 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import Chat from './Chat'
 import { isAbortError, useSessionRequests } from './useSessionRequests'
 import { errorText, type Lang, messages } from './messages'
 
-export type User = { id: number; username: string }
-type Folder = { id: number; name: string }
-type Feed = { id: number; title: string; url: string; last_error: string; last_fetched_at: string | null; disabled_at: string | null }
-type Subscription = { id: number; feed_id: number; folder_id: number | null; feed: Feed }
-type Entry = { id: number; feed_id: number; feed_title: string; title: string; url: string; sort_at: string; read: boolean; starred_at: string | null }
-type Candidate = { url: string; title: string }
-type SearchResult = { entry_id: number; title: string; url: string; summary: string; sort_at: string; feed_id: number; feed_title: string; feed_url: string; subscribed: boolean }
-type Filter = 'all' | 'unread' | 'starred'
-
-// feedState changes whenever the Worker finishes a fetch, successful or not.
-const feedState = (s: Subscription) => `${s.feed.last_fetched_at}|${s.feed.last_error}`
+import { useEntries } from './hooks/useEntries'
+import { useSubscriptions } from './hooks/useSubscriptions'
+import type { User, Folder, Subscription, Entry, Candidate, SearchResult, Filter } from './types'
+export type { User } from './types'
 
 // A panel that slides in from the right and leaves the same way. It plays the
 // exit animation first and only then tells the parent to remove it.
@@ -32,18 +25,6 @@ export default function Reader({ user, lang, tools, logout }: { user: User; lang
   const t = messages[lang]
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [folders, setFolders] = useState<Folder[]>([])
-  const [subs, setSubs] = useState<Subscription[]>([])
-  const [entries, setEntries] = useState<Entry[]>([])
-  const [cursor, setCursor] = useState('')
-  const [filter, setFilter] = useState<Filter>('all')
-  const [folderID, setFolderID] = useState<number | null>(null)
-  const [subID, setSubID] = useState<number | null>(null)
-  const [selected, setSelected] = useState<Entry | null>(null)
-  const [body, setBody] = useState<{ id: number; content: string } | null>(null)
-  const [unread, setUnread] = useState<Record<string, number>>({})
-  // Subscriptions refreshed by hand: id → feed state at click time, and when to stop waiting.
-  const [refreshing, setRefreshing] = useState<Record<number, { state: string; until: number }>>({})
   const [feedInput, setFeedInput] = useState('')
   const [newFolder, setNewFolder] = useState('')
   const [candidates, setCandidates] = useState<Candidate[]>([])
@@ -54,52 +35,28 @@ export default function Reader({ user, lang, tools, logout }: { user: User; lang
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState<{ q: string; results: SearchResult[] } | null>(null)
 
-  const subscribedURLs = useMemo(() => new Set(subs.map(s => s.feed.url)), [subs])
-  const report = (e: unknown) => { if (isAbortError(e)) return; setError(errorText(t, e)); setNotice('') }
-  const refreshNav = useCallback(async () => {
-    const [f, s] = await Promise.all([
-      request<{ folders: Folder[] }>('/folders'),
-      request<{ subscriptions: Subscription[] }>('/subscriptions'),
-    ])
-    setFolders(f.folders || [])
-    setSubs(s.subscriptions || [])
-  }, [request])
-  const refreshUnread = useCallback(async () => {
-    const data = await request<{ counts: Record<string, number> }>('/entries/unread-counts')
-    setUnread(data.counts || {})
-  }, [request])
-  const loadEntries = useCallback(async (next = '') => {
-    const p = new URLSearchParams({ filter, limit: '20' })
-    if (folderID !== null) p.set('folder_id', String(folderID))
-    if (subID !== null) p.set('subscription_id', String(subID))
-    if (next) p.set('cursor', next)
-    const data = await request<{ entries: Entry[]; next_cursor: string }>(`/entries?${p}`)
-    setEntries(old => next ? [...old, ...(data.entries || [])] : (data.entries || []))
-    setCursor(data.next_cursor || '')
-    if (!next) await refreshUnread()
-  }, [filter, folderID, subID, refreshUnread, request])
+  const report = useCallback((e: unknown) => { if (isAbortError(e)) return; setError(errorText(t, e)); setNotice('') }, [t])
+  const articles = useEntries(report)
+  const subscriptions = useSubscriptions(report)
+  const { entries, cursor, filter, folderID, subID, selected, body, unread, setFilter, setFolderID, setSubID, setSelected, loadEntries } = articles
+  const { folders, subs, subscribedURLs, pendingCount, retryingCount, stoppedCount, waiting, refreshNav } = subscriptions
 
+  // Subscription changes affect the directory, visible articles, and unread
+  // counts. Keep this cross-feature policy here rather than coupling the hooks.
+  const refreshReader = useCallback(async () => {
+    await Promise.all([refreshNav(), loadEntries()])
+  }, [refreshNav, loadEntries])
   useEffect(() => {
-    refreshNav().catch(report)
-  }, [refreshNav])
-  useEffect(() => {
-    loadEntries().catch(report)
-  }, [loadEntries])
-  useEffect(() => {
-    const done = Object.keys(refreshing).map(Number).filter(id => {
-      const s = subs.find(x => x.id === id)
-      return !s || feedState(s) !== refreshing[id].state || Date.now() > refreshing[id].until
-    })
-    if (done.length) setRefreshing(r => Object.fromEntries(Object.entries(r).filter(([id]) => !done.includes(Number(id)))))
-  }, [subs, refreshing])
-  useEffect(() => {
-    const waiting = Object.keys(refreshing).length > 0 || subs.some(s => !s.feed.last_fetched_at && !s.feed.last_error)
     if (!waiting) return
-    const timer = window.setInterval(() => {
-      Promise.all([refreshNav(), loadEntries()]).catch(report)
+    let running = false
+    const timer = window.setInterval(async () => {
+      if (running) return
+      running = true
+      try { await refreshReader() } catch (error) { report(error) }
+      finally { running = false }
     }, 2500)
     return () => window.clearInterval(timer)
-  }, [subs, refreshing, refreshNav, loadEntries])
+  }, [waiting, refreshReader, report])
 
   async function discover(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError(''); setCandidates([])
@@ -112,9 +69,9 @@ export default function Reader({ user, lang, tools, logout }: { user: User; lang
   }
   async function addSubscription(url: string) {
     try {
-      await request('/subscriptions', { method: 'POST', body: JSON.stringify({ url, folder_id: addFolderID }) })
+      await subscriptions.subscribe(url, addFolderID)
       setFeedInput(''); setCandidates([]); setNotice(t.subscribedNotice)
-      await refreshNav(); await loadEntries()
+      await refreshReader()
       return true
     } catch (e) { report(e); return false }
   }
@@ -131,64 +88,45 @@ export default function Reader({ user, lang, tools, logout }: { user: User; lang
   }
   async function createFolder(e: React.FormEvent) {
     e.preventDefault()
-    try { await request('/folders', { method: 'POST', body: JSON.stringify({ name: newFolder }) }); setNewFolder(''); await refreshNav() } catch (e) { report(e) }
+    try { await subscriptions.createFolder(newFolder); setNewFolder(''); await refreshNav() } catch (e) { report(e) }
   }
   async function renameFolder(folder: Folder) {
     const name = window.prompt(t.folderNamePrompt, folder.name)?.trim()
     if (!name || name === folder.name) return
-    try { await request(`/folders/${folder.id}`, { method: 'PATCH', body: JSON.stringify({ name }) }); await refreshNav() } catch (e) { report(e) }
+    try { await subscriptions.renameFolder(folder.id, name); await refreshNav() } catch (e) { report(e) }
   }
   async function deleteFolder(folder: Folder) {
     if (!window.confirm(t.confirmDeleteFolder(folder.name))) return
-    try { await request(`/folders/${folder.id}`, { method: 'DELETE' }); if (folderID === folder.id) setFolderID(null); await refreshNav() } catch (e) { report(e) }
+    try { await subscriptions.deleteFolder(folder.id); if (folderID === folder.id) setFolderID(null); await refreshReader() } catch (e) { report(e) }
   }
   async function moveSubscription(sub: Subscription, target: number | null) {
-    try { await request(`/subscriptions/${sub.id}`, { method: 'PATCH', body: JSON.stringify({ folder_id: target }) }); await refreshNav(); await loadEntries() } catch (e) { report(e) }
+    try { await subscriptions.move(sub.id, target); await refreshReader() } catch (e) { report(e) }
   }
   async function removeSubscription(id: number) {
     if (!window.confirm(t.confirmUnsubscribe)) return
-    try { await request(`/subscriptions/${id}`, { method: 'DELETE' }); if (subID === id) setSubID(null); await refreshNav(); await loadEntries() } catch (e) { report(e) }
+    try { await subscriptions.remove(id); if (subID === id) setSubID(null); await refreshReader() } catch (e) { report(e) }
   }
   async function refreshSubscription(id: number) {
-    const sub = subs.find(s => s.id === id)
-    try {
-      await request(`/subscriptions/${id}/refresh`, { method: 'POST' }); setNotice(t.refreshScheduled)
-      if (sub) setRefreshing(r => ({ ...r, [id]: { state: feedState(sub), until: Date.now() + 60_000 } }))
-    } catch (e) { report(e) }
+    try { await subscriptions.refreshSubscription(id); setNotice(t.refreshScheduled) } catch (e) { report(e) }
   }
   async function openEntry(entry: Entry) {
-    setSelected(entry)
-    request<{ id: number; content: string }>(`/entries/${entry.id}`).then(d => setBody({ id: d.id, content: d.content })).catch(report)
-    if (!entry.read) await changeState(entry, { read: true })
+    try { await articles.openEntry(entry) } catch (e) { report(e) }
   }
   async function changeState(entry: Entry, patch: { read?: boolean; starred?: boolean }) {
-    try {
-      await request(`/entries/${entry.id}/state`, { method: 'PATCH', body: JSON.stringify(patch) })
-      const updated = { ...entry, read: patch.read ?? entry.read, starred_at: patch.starred === undefined ? entry.starred_at : (patch.starred ? new Date().toISOString() : null) }
-      setEntries(old => old.map(x => x.id === entry.id ? updated : x))
-      setSelected(old => old?.id === entry.id ? updated : old)
-      if (patch.read !== undefined) await refreshUnread()
-    } catch (e) { report(e) }
+    try { await articles.changeState(entry, patch) } catch (e) { report(e) }
   }
   async function markRead() {
-    const scope = subID !== null ? { subscription_id: subID } : folderID !== null ? { folder_id: folderID } : {}
-    try { await request('/entries/mark-read', { method: 'POST', body: JSON.stringify(scope) }); await loadEntries(); setNotice(t.markedRead) } catch (e) { report(e) }
+    try { await articles.markRead(); setNotice(t.markedRead) } catch (e) { report(e) }
   }
   async function importOPML(file: File) {
-    const form = new FormData(); form.append('file', file)
     try {
-      const data = await request<{ added: number; skipped: number }>('/opml/import', { method: 'POST', body: form })
+      const data = await subscriptions.importOPML(file)
       setNotice(t.imported(data.added, data.skipped))
-      await refreshNav()
+      await refreshReader()
     } catch (e) { report(e) }
   }
 
   const activeTitle = subID !== null ? subs.find(s => s.id === subID)?.feed.title || t.subscriptionFallback : folderID !== null ? folders.find(f => f.id === folderID)?.name || t.folders : t.allEntries
-  const pendingCount = subs.filter(s => !s.feed.last_fetched_at && !s.feed.last_error).length
-  // A failed feed is retried by the Worker with backoff; only one that failed
-  // many times in a row is stopped (disabled_at), and that one needs the user.
-  const retryingCount = subs.filter(s => s.feed.last_error && !s.feed.disabled_at).length
-  const stoppedCount = subs.filter(s => s.feed.disabled_at).length
   const totalUnread = Object.values(unread).reduce((a, b) => a + b, 0)
   return <div className="shell">
     <aside className="sidebar">
