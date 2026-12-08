@@ -119,6 +119,39 @@ func TestEntryStateUpdates(t *testing.T) {
 	if count != 0 {
 		t.Fatal("unauthorized update created a delivery")
 	}
+	// Later is independent of read/star and survives reloads and unsubscribe.
+	alice.do("PATCH", path, map[string]bool{"later": true}, 204, nil)
+	saved := load(t, aliceID, article.ID)
+	if saved.LaterAt == nil {
+		t.Fatal("later timestamp was not persisted")
+	}
+	assertTime(t, "later preserves read", saved.ReadAt, got.ReadAt, false, time.Time{}, time.Time{})
+	assertTime(t, "later preserves star", saved.StarredAt, got.StarredAt, false, time.Time{}, time.Time{})
+	var listed struct {
+		Entries []entry.EntryView `json:"entries"`
+	}
+	alice.do("GET", "/api/entries?filter=later", nil, 200, &listed)
+	if len(listed.Entries) != 1 || listed.Entries[0].ID != article.ID || listed.Entries[0].LaterAt == nil {
+		t.Fatalf("later list: %+v", listed)
+	}
+	mallory.do("PATCH", path, map[string]bool{"later": false}, 404, nil)
+	if load(t, bobID, article.ID).LaterAt != nil {
+		t.Fatal("later leaked across users")
+	}
+	alice.do("PATCH", path, map[string]bool{"starred": false}, 204, nil)
+	if err := entry.NewRepo(database).RemoveFeed(t.Context(), aliceID, feed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if load(t, aliceID, article.ID).LaterAt == nil {
+		t.Fatal("unsubscribe removed saved article")
+	}
+	alice.do("PATCH", path, map[string]bool{"later": false}, 204, nil)
+	alice.do("GET", "/api/entries?filter=later", nil, 200, &listed)
+	if len(listed.Entries) != 0 {
+		t.Fatal("removed article remains in later list")
+	}
+	got = load(t, aliceID, article.ID)
+
 	afterDenied := load(t, aliceID, article.ID)
 	assertTime(t, "read after denied update", afterDenied.ReadAt, got.ReadAt, false, time.Time{}, time.Time{})
 	assertTime(t, "star after denied update", afterDenied.StarredAt, got.StarredAt, false, time.Time{}, time.Time{})

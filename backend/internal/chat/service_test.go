@@ -227,7 +227,7 @@ func TestReplySendsSystemPrompt(t *testing.T) {
 			t.Errorf("tool %s has invalid JSON Schema", d.Name)
 		}
 	}
-	if strings.Join(names, ",") != "list_my_subscriptions,search_entries,propose_subscription" {
+	if strings.Join(names, ",") != "list_my_subscriptions,search_entries,propose_subscription,recommend_article" {
 		t.Errorf("tools offered: %v", names)
 	}
 }
@@ -388,5 +388,52 @@ func TestWebSearchFailureIsReported(t *testing.T) {
 	}
 	if got := produced[1].Content; !strings.Contains(got, "unavailable") || strings.Contains(got, "402") {
 		t.Fatalf("tool result: %q", got)
+	}
+}
+
+func TestArticleRecommendationUsesSearchEvidence(t *testing.T) {
+	svc, _, _ := newTestService(
+		call("search", toolSearchEntries, `{"query":"Go 并发"}`),
+		call("article", toolRecommendArticle, `{"url":"https://real.example/go?a=1&b=2","reason":"介绍 Go 并发入门"}`),
+		answer("这篇与你想找的 Go 并发相关。"),
+	)
+	var streamed []ArticleRecommendation
+	produced, err := svc.Reply(context.Background(), 1, user("想看 Go 并发文章"), LangZH, Events{Article: func(a ArticleRecommendation) { streamed = append(streamed, a) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(streamed) != 1 || streamed[0].Title != "Go 并发入门" || streamed[0].URL != "https://real.example/go?a=1&b=2" {
+		t.Fatalf("bad article: %+v", streamed)
+	}
+	var stored []Message
+	for i, message := range produced {
+		row := fromLLM(1, 1, message)
+		row.ID = uint64(i + 1)
+		stored = append(stored, row)
+	}
+	shown := items(stored)
+	var restored []ArticleRecommendation
+	for _, item := range shown {
+		if item.Article != nil {
+			restored = append(restored, *item.Article)
+		}
+	}
+	if len(restored) != 1 || restored[0] != streamed[0] {
+		t.Fatalf("history differs from live: %+v", restored)
+	}
+}
+
+func TestArticleRecommendationRejectsInventedURLs(t *testing.T) {
+	svc, _, _ := newTestService(
+		call("article", toolRecommendArticle, `{"url":"https://invented.example/post","reason":"相关"}`),
+		answer("没有找到。"),
+	)
+	count := 0
+	produced, err := svc.Reply(context.Background(), 1, user("Go"), LangZH, Events{Article: func(ArticleRecommendation) { count++ }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 || !strings.Contains(produced[1].Content, "search results") {
+		t.Fatalf("invented article escaped: %+v", produced)
 	}
 }

@@ -21,6 +21,16 @@ func (h *Handler) Discover(c *gin.Context) {
 	c.JSON(200, gin.H{"candidates": candidates})
 }
 
+// Preview reads a public feed without subscribing or saving articles.
+func (h *Handler) Preview(c *gin.Context) {
+	feed, err := h.svc.Verify(c.Request.Context(), httpx.UserID(c), c.Query("url"))
+	if err != nil {
+		httpx.FailCode(c, 400, "discover_failed", err.Error())
+		return
+	}
+	c.JSON(200, feed)
+}
+
 func (h *Handler) ListFolders(c *gin.Context) {
 	folders, err := h.svc.ListFolders(c.Request.Context(), httpx.UserID(c))
 	if err != nil {

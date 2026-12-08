@@ -12,6 +12,7 @@ import (
 	"github.com/ushi02/go_feed/backend/internal/chat"
 	"github.com/ushi02/go_feed/backend/internal/entry"
 	"github.com/ushi02/go_feed/backend/internal/fetcher"
+	"github.com/ushi02/go_feed/backend/internal/letter"
 	"github.com/ushi02/go_feed/backend/internal/llm"
 	"github.com/ushi02/go_feed/backend/internal/middleware"
 	"github.com/ushi02/go_feed/backend/internal/search"
@@ -32,6 +33,7 @@ func NewRouter(db *gorm.DB, llmClient llm.Client) *gin.Engine {
 	acc := account.NewHandler(accSvc)
 	subSvc := subscription.NewService(subscription.NewRepo(db), fetcher.Client{})
 	sub := subscription.NewHandler(subSvc)
+	letters := letter.NewHandler(letter.NewRepo(db))
 	ent := entry.NewHandler(entry.NewService(entryRepo))
 	srchSvc := search.NewService(search.NewRepo(db))
 	srch := search.NewHandler(srchSvc)
@@ -57,6 +59,7 @@ func NewRouter(db *gorm.DB, llmClient llm.Client) *gin.Engine {
 	protected.GET("/me", acc.Me)
 	protected.POST("/auth/logout", acc.Logout)
 	protected.GET("/discover", sub.Discover)
+	protected.GET("/subscriptions/preview", limit.Middleware("preview", 30, time.Minute), sub.Preview)
 	protected.GET("/folders", sub.ListFolders)
 	protected.POST("/folders", sub.CreateFolder)
 	protected.PATCH("/folders/:id", sub.RenameFolder)
@@ -72,6 +75,8 @@ func NewRouter(db *gorm.DB, llmClient llm.Client) *gin.Engine {
 	protected.PATCH("/entries/:id/state", ent.UpdateEntryState)
 	protected.POST("/entries/mark-read", ent.MarkRead)
 	protected.GET("/search", srch.Search)
+	protected.GET("/letter", letters.Today)
+	protected.POST("/letter/:day/finish", letters.Finish)
 	protected.GET("/chat", ch.Items)
 	protected.GET("/chat/conversations", ch.Conversations)
 	protected.POST("/chat/conversations", ch.NewConversation)

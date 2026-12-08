@@ -38,13 +38,20 @@ type Subscription struct {
 	Feed     Feed    `gorm:"foreignKey:FeedID" json:"feed"`
 }
 
+type PreviewArticle struct {
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+	Summary string `json:"summary"`
+}
+
 // Verified is a feed that was actually downloaded and parsed just now. The
 // chatbot shows a blog to the user only in this form.
 type Verified struct {
-	FeedURL    string `json:"feed_url"`
-	Title      string `json:"title"`
-	SiteURL    string `json:"site_url"`
-	Subscribed bool   `json:"subscribed"`
+	Articles   []PreviewArticle `json:"articles,omitempty"`
+	FeedURL    string           `json:"feed_url"`
+	Title      string           `json:"title"`
+	SiteURL    string           `json:"site_url"`
+	Subscribed bool             `json:"subscribed"`
 }
 
 // ImportItem is one feed read from an OPML file.

@@ -91,9 +91,10 @@ func (h *Handler) Send(c *gin.Context) {
 		c.Writer.Flush()
 	}
 	err := h.svc.Send(c.Request.Context(), httpx.UserID(c), req.ConversationID, req.Text, lang, Events{
-		Text:  func(piece string) { send("text", gin.H{"text": piece}) },
-		Break: func() { send("break", gin.H{}) },
-		Card:  func(card Card) { send("card", card) },
+		Article: func(article ArticleRecommendation) { send("article", article) },
+		Text:    func(piece string) { send("text", gin.H{"text": piece}) },
+		Break:   func() { send("break", gin.H{}) },
+		Card:    func(card Card) { send("card", card) },
 	})
 	switch {
 	case err == nil:

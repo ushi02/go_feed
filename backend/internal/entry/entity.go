@@ -24,6 +24,7 @@ type UserEntry struct {
 	EntryID   uint64
 	ReadAt    *time.Time
 	StarredAt *time.Time
+	LaterAt   *time.Time
 }
 
 // EntryView is an entry as one user sees it in the list.
@@ -37,6 +38,7 @@ type EntryView struct {
 	PublishedAt *time.Time `json:"published_at"`
 	Read        bool       `json:"read"`
 	StarredAt   *time.Time `json:"starred_at"`
+	LaterAt     *time.Time `json:"later_at"`
 }
 
 // EntryDetail is one entry with its body, for the reader view.
@@ -49,7 +51,7 @@ type ListQuery struct {
 	UserID         uint64
 	FolderID       *uint64
 	SubscriptionID *uint64
-	Filter         string // "", "all", "unread" or "starred"
+	Filter         string // "", "all", "unread" or "starred", "later"
 	CursorTime     *time.Time
 	CursorID       uint64
 	Limit          int
@@ -64,4 +66,5 @@ var ErrNotFound = errors.New("not found")
 type StateChange struct {
 	Read    *bool
 	Starred *bool
+	Later   *bool
 }

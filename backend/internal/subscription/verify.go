@@ -2,6 +2,7 @@ package subscription
 
 import (
 	"context"
+	"net/url"
 	"time"
 
 	"github.com/ushi02/go_feed/backend/internal/fetcher"
@@ -46,6 +47,33 @@ func verifyFeed(ctx context.Context, subscriptions subscriptionLookup, feeds Fee
 		// The link comes from the feed's own content; keep it only if it is a plain web address.
 		if site, err := fetcher.Canonical(res.Feed.Link); err == nil {
 			v.SiteURL = site
+		}
+		base, _ := url.Parse(res.FinalURL)
+		seen := map[string]bool{}
+		for _, item := range res.Feed.Items {
+			if item == nil || item.Link == "" {
+				continue
+			}
+			link, err := url.Parse(item.Link)
+			if err != nil {
+				continue
+			}
+			if base != nil {
+				link = base.ResolveReference(link)
+			}
+			canonical, err := fetcher.Canonical(link.String())
+			if err != nil || seen[canonical] {
+				continue
+			}
+			seen[canonical] = true
+			summary := item.Description
+			if summary == "" {
+				summary = item.Content
+			}
+			v.Articles = append(v.Articles, PreviewArticle{Title: fetcher.PlainText(item.Title, 160), URL: canonical, Summary: fetcher.PlainText(summary, 240)})
+			if len(v.Articles) == 5 {
+				break
+			}
 		}
 		v.Subscribed, err = subscriptions.SubscribedToURL(ctx, userID, v.FeedURL)
 		return v, err

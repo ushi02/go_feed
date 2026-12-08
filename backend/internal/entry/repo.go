@@ -16,7 +16,7 @@ func NewRepo(db *gorm.DB) *Repo { return &Repo{db: db} }
 func (r *Repo) WithTx(tx *gorm.DB) *Repo { return &Repo{db: tx} }
 
 const viewColumns = "e.id, e.feed_id, f.title AS feed_title, e.title, e.url, e.sort_at, e.published_at, " +
-	"ue.read_at IS NOT NULL AS `read`, ue.starred_at"
+	"ue.read_at IS NOT NULL AS `read`, ue.starred_at, ue.later_at"
 
 // userEntries is the user's entry rows. The subscription is a LEFT JOIN because
 // starred entries stay after unsubscribing, when there is no subscription row.
@@ -39,6 +39,8 @@ func (r *Repo) List(ctx context.Context, q ListQuery) ([]EntryView, error) {
 	switch q.Filter {
 	case "unread":
 		db = db.Where("ue.read_at IS NULL")
+	case "later":
+		db = db.Where("ue.later_at IS NOT NULL")
 	case "starred":
 		db = db.Where("ue.starred_at IS NOT NULL")
 	}
@@ -99,6 +101,13 @@ func (r *Repo) UpdateState(ctx context.Context, userID, entryID uint64, change S
 			updates["starred_at"] = now
 		} else {
 			updates["starred_at"] = nil
+		}
+	}
+	if change.Later != nil {
+		if *change.Later {
+			updates["later_at"] = gorm.Expr("COALESCE(later_at, ?)", now)
+		} else {
+			updates["later_at"] = nil
 		}
 	}
 	return r.db.WithContext(ctx).Model(&UserEntry{}).Where("user_id = ? AND entry_id = ?", userID, entryID).Updates(updates).Error
@@ -162,8 +171,8 @@ func (r *Repo) Backfill(ctx context.Context, feedID uint64, userID *uint64) erro
 	return r.db.WithContext(ctx).Exec(sql, args...).Error
 }
 
-// RemoveFeed drops one user's entries from a feed on unsubscribe, keeping starred ones.
+// RemoveFeed drops one user's entries from a feed on unsubscribe, keeping starred and saved-for-later ones.
 func (r *Repo) RemoveFeed(ctx context.Context, userID, feedID uint64) error {
 	return r.db.WithContext(ctx).Exec("DELETE ue FROM user_entries AS ue JOIN entries AS e ON e.id = ue.entry_id "+
-		"WHERE ue.user_id = ? AND e.feed_id = ? AND ue.starred_at IS NULL", userID, feedID).Error
+		"WHERE ue.user_id = ? AND e.feed_id = ? AND ue.starred_at IS NULL AND ue.later_at IS NULL", userID, feedID).Error
 }

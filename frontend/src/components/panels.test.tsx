@@ -1,3 +1,4 @@
+import { chooseSelect } from '../test/select'
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -33,6 +34,17 @@ it('renders only the selected article body and delegates state changes', () => {
   expect(screen.getByText(t.noContent)).toBeTruthy()
 })
 
+it('loads article images without sending the reader origin, including stored HTML', () => {
+  const url = 'https://img.eltr.ac/geedeapro/article/macos-desktop/tiled.svg'
+  const { container } = render(<ArticleReader t={t} entry={entry} onClose={() => {}} onChangeState={() => {}}
+    body={{ id: entry.id, content: `<p>Diagram</p><img src="${url}" alt="Tiled windows"><img src="https://example.test/photo.png" referrerpolicy="unsafe-url">` }} />)
+  const images = container.querySelectorAll('.article-body img')
+  expect(images).toHaveLength(2)
+  expect(images[0].getAttribute('src')).toBe(url)
+  expect(images[0].getAttribute('alt')).toBe('Tiled windows')
+  for (const image of images) expect(image.getAttribute('referrerpolicy')).toBe('no-referrer')
+})
+
 it('renders search metadata, subscription status and the empty state', () => {
   const subscribe = vi.fn()
   const result: SearchResult = { entry_id: 1, feed_id: 2, title: 'Found article', url: 'https://example.test/post', summary: 'x'.repeat(150), sort_at: '2026-01-01', feed_title: '', feed_url: 'https://example.test/feed', subscribed: false }
@@ -50,7 +62,7 @@ it('renders search metadata, subscription status and the empty state', () => {
   expect(screen.getByText(t.noResults)).toBeTruthy()
 })
 
-it('delegates folder and subscription management with the correct identifiers', () => {
+it('delegates folder and subscription management with the correct identifiers', async () => {
   const folder = { id: 7, name: 'Reading' }
   const subscription: Subscription = { id: 3, feed_id: 2, folder_id: null, feed: { id: 2, title: 'Blog', url: 'https://example.test/feed', last_error: '', last_fetched_at: null, disabled_at: null } }
   const rename = vi.fn(), removeFolder = vi.fn(), move = vi.fn(), unsubscribe = vi.fn()
@@ -60,11 +72,11 @@ it('delegates folder and subscription management with the correct identifiers', 
   fireEvent.click(screen.getByRole('button', { name: t.delete }))
   expect(rename).toHaveBeenCalledWith(folder)
   expect(removeFolder).toHaveBeenCalledWith(folder)
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '7' } })
+  await chooseSelect(screen.getByRole('combobox'), 'Reading')
   expect(move).toHaveBeenCalledWith(subscription, 7)
   const moved = { ...subscription, folder_id: 7 }
   rerender(<SubscriptionManager {...props} subs={[moved]} />)
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '' } })
+  await chooseSelect(screen.getByRole('combobox'), t.uncategorized)
   expect(move).toHaveBeenLastCalledWith(moved, null)
   fireEvent.click(screen.getByRole('button', { name: t.unsubscribe }))
   expect(unsubscribe).toHaveBeenCalledWith(3)

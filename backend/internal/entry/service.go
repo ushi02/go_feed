@@ -32,7 +32,7 @@ func (s *Service) UnreadCounts(ctx context.Context, userID uint64) (map[uint64]i
 }
 
 // UpdateState changes read and/or starred on an entry delivered to the user.
-func (s *Service) UpdateState(ctx context.Context, userID, entryID uint64, read, starred *bool) error {
+func (s *Service) UpdateState(ctx context.Context, userID, entryID uint64, read, starred, later *bool) error {
 	ok, err := s.repo.Delivered(ctx, userID, entryID)
 	if err != nil {
 		return err
@@ -40,7 +40,7 @@ func (s *Service) UpdateState(ctx context.Context, userID, entryID uint64, read,
 	if !ok {
 		return ErrNotFound
 	}
-	return s.repo.UpdateState(ctx, userID, entryID, StateChange{Read: read, Starred: starred}, time.Now().UTC())
+	return s.repo.UpdateState(ctx, userID, entryID, StateChange{Read: read, Starred: starred, Later: later}, time.Now().UTC())
 }
 
 func (s *Service) MarkRead(ctx context.Context, userID uint64, subscriptionID, folderID *uint64) error {

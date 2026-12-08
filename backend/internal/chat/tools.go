@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ushi02/go_feed/backend/internal/fetcher"
 	"github.com/ushi02/go_feed/backend/internal/llm"
 	"github.com/ushi02/go_feed/backend/internal/search"
 	"github.com/ushi02/go_feed/backend/internal/subscription"
@@ -36,6 +37,7 @@ const (
 	toolListSubscriptions = "list_my_subscriptions"
 	toolSearchEntries     = "search_entries"
 	toolPropose           = "propose_subscription"
+	toolRecommendArticle  = "recommend_article"
 	toolWebSearch         = "web_search"
 
 	maxSubscriptionsShown = 100
@@ -66,7 +68,20 @@ type Card struct {
 // data. Every tool only reads: subscribing happens when the user presses the
 // button on a card, through the normal subscription API. lang is the page
 // language the card reasons must be written in. web may be nil.
+type ArticleRecommendation struct {
+	Title      string `json:"title"`
+	URL        string `json:"url"`
+	Summary    string `json:"summary"`
+	Blog       string `json:"blog"`
+	FeedURL    string `json:"feed_url,omitempty"`
+	Subscribed bool   `json:"subscribed"`
+	Reason     string `json:"reason"`
+}
+
 func NewTools(userID uint64, subs Subscriptions, searcher Searcher, web WebSearcher, lang Lang) []Tool {
+	found := map[string]ArticleRecommendation{}
+	offered := map[string]bool{}
+
 	tools := []Tool{
 		{
 			Def: llm.ToolDef{
@@ -125,6 +140,9 @@ func NewTools(userID uint64, subs Subscriptions, searcher Searcher, web WebSearc
 					if i == maxSearchResults {
 						break
 					}
+					if safe, err := fetcher.Canonical(r.URL); err == nil {
+						found[safe] = ArticleRecommendation{Title: r.Title, URL: safe, Summary: cut(r.Summary, 240), Blog: r.FeedTitle, FeedURL: r.FeedURL, Subscribed: r.Subscribed}
+					}
 					out = append(out, row{r.Title, r.URL, cut(r.Summary, summaryRunes), r.FeedTitle, r.FeedURL, r.Subscribed})
 				}
 				return toJSON(out)
@@ -155,8 +173,55 @@ func NewTools(userID uint64, subs Subscriptions, searcher Searcher, web WebSearc
 			},
 		},
 	}
+	tools = append(tools, Tool{
+		Def: llm.ToolDef{Name: toolRecommendArticle, Description: "直接推荐本轮搜索结果中的具体文章，显示可点击原文的文章卡片。用户找关键词、主题或文章时优先使用，不要用博客订阅卡代替。URL 必须来自 search_entries 或 web_search。每轮最多推荐 5 篇。", Parameters: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"},"reason":{"type":"string","description":"用界面语言简短解释文章与用户关键词的关系，不要夸大摘要未提供的信息"}},"required":["url","reason"]}`)},
+		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var a struct{ URL, Reason string }
+			if err := json.Unmarshal(args, &a); err != nil {
+				return "", err
+			}
+			safe, err := fetcher.Canonical(a.URL)
+			if err != nil {
+				return "", errors.New("article URL must come from this turn's search results")
+			}
+			article, ok := found[safe]
+			if !ok {
+				return "", errors.New("article URL must come from this turn's search results")
+			}
+			if offered[safe] {
+				return "", errors.New("article was already recommended")
+			}
+			if len(offered) >= 5 {
+				return "", errors.New("at most five articles per reply")
+			}
+			if err := checkReason(lang, a.Reason); err != nil {
+				return "", err
+			}
+			article.Reason = cut(removeLinks(a.Reason, nil), 200)
+			offered[safe] = true
+			return toJSON(article)
+		},
+	})
 	if web != nil {
-		tools = append(tools, webSearchTool(web))
+		tool := webSearchTool(web)
+		run := tool.Run
+		tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
+			out, err := run(ctx, args)
+			if err == nil {
+				var rows []struct{ Title, URL, Summary, Site string }
+				if json.Unmarshal([]byte(out), &rows) == nil {
+					for _, r := range rows {
+						if safe, e := fetcher.Canonical(r.URL); e == nil {
+							if _, exists := found[safe]; !exists {
+								found[safe] = ArticleRecommendation{Title: r.Title, URL: safe, Summary: cut(r.Summary, 240), Blog: r.Site}
+							}
+						}
+					}
+				}
+			}
+			return out, err
+		}
+		tools = append(tools, tool)
 	}
 	return tools
 }

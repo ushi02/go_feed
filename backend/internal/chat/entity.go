@@ -36,11 +36,12 @@ type Message struct {
 // Item is one thing the chat page shows, in order: a user message, an answer
 // from Gugu, or a verified blog card.
 type Item struct {
-	ID         uint64 `json:"id"`
-	Kind       string `json:"kind"` // "user", "assistant" or "card"
-	Text       string `json:"text,omitempty"`
-	Card       *Card  `json:"card,omitempty"`
-	Incomplete bool   `json:"incomplete,omitempty"`
+	Article    *ArticleRecommendation `json:"article,omitempty"`
+	ID         uint64                 `json:"id"`
+	Kind       string                 `json:"kind"` // "user", "assistant", "card" or "article"
+	Text       string                 `json:"text,omitempty"`
+	Card       *Card                  `json:"card,omitempty"`
+	Incomplete bool                   `json:"incomplete,omitempty"`
 }
 
 var (

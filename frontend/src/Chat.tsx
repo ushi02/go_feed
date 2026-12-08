@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { isAbortError, useSessionRequests } from './useSessionRequests'
+import RecommendedArticle, { type RecommendedArticleData } from './components/RecommendedArticle'
+import RecommendationCard from './components/RecommendationCard'
+import GuguCompanion from './components/GuguCompanion'
 import { ApiError, errorText, type Lang, type Messages } from './messages'
 
 type Card = { feed_url: string; title: string; site_url: string; subscribed: boolean; reason: string }
 // open: an answer part still receiving text; a "break" event closes it.
-type Item = { id?: number; kind: 'user' | 'assistant' | 'card'; text?: string; card?: Card; incomplete?: boolean; open?: boolean }
+type Item = { id?: number; kind: 'user' | 'assistant' | 'card' | 'article'; article?: RecommendedArticleData; text?: string; card?: Card; incomplete?: boolean; open?: boolean }
 type Summary = { id: number; title: string; last_message_at: string }
 
 // readEvents parses server-sent events from a fetch response. EventSource
@@ -89,7 +92,7 @@ export function Pigeon({ size = 56 }: { size?: number }) {
 
 // open lives in Reader, so the sidebar can open the chat too.
 // Gugu answers in lang, the language picked on the page.
-export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscribe }: { t: Messages; lang: Lang; open: boolean; setOpen: (open: boolean) => void; subscribedURLs: Set<string>; onSubscribe: (url: string) => Promise<boolean> }) {
+export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscribe, companionVisible }: { t: Messages; lang: Lang; open: boolean; setOpen: (open: boolean) => void; subscribedURLs: Set<string>; onSubscribe: (url: string) => Promise<boolean>; companionVisible: boolean }) {
   const { api, request } = useSessionRequests()
   const [items, setItems] = useState<Item[] | null>(null)
   // The conversation shown, sent with every message; 0 until the server names
@@ -98,6 +101,7 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
   // The history list while it is open, instead of the messages.
   const [history, setHistory] = useState<Summary[] | null>(null)
   const [input, setInput] = useState('')
+  const [replyVersion, setReplyVersion] = useState(0)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -108,6 +112,15 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
   useEffect(() => { if (open && items === null) load() }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }) }, [items, open])
 
+  useEffect(() => {
+    if (!open) return
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); setOpen(false) }
+    }
+    document.addEventListener('keydown', onEscape)
+    return () => document.removeEventListener('keydown', onEscape)
+  }, [open, setOpen])
+
   async function send(text: string) {
     text = text.trim()
     if (!text || sending) return
@@ -115,13 +128,16 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
     setItems(it => [...(it || []), { kind: 'user', text }])
     try {
       const res = await api('/chat/messages', { method: 'POST', body: JSON.stringify({ text, lang, conversation_id: convID }) })
+      let failed = false
       await readEvents(res.body!, (event, data) => {
         if (event === 'text') setItems(it => appendText(it || [], data.text))
         else if (event === 'break') setItems(it => closeLast(it || []))
+        else if (event === 'article') setItems(it => [...closeLast(it || []), { kind: 'article', article: data }])
         else if (event === 'card') setItems(it => [...closeLast(it || []), { kind: 'card', card: data }])
-        else if (event === 'error') { setItems(it => (it || []).map((x, i, a) => i === a.length - 1 && x.kind === 'assistant' ? { ...x, incomplete: true } : x)); setError(errorText(t, new ApiError(0, data.code || '', data.error || ''))) }
+        else if (event === 'error') { failed = true; setItems(it => (it || []).map((x, i, a) => i === a.length - 1 && x.kind === 'assistant' ? { ...x, incomplete: true } : x)); setError(errorText(t, new ApiError(0, data.code || '', data.error || ''))) }
       })
       setItems(it => closeLast(it || []))
+      if (!failed) setReplyVersion(n => n + 1)
     } catch (e) {
       if (isAbortError(e)) return
       // Reload from the server: it knows whether the message was stored
@@ -165,10 +181,10 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
   const last = items?.[items.length - 1]
   const waiting = sending && !(last?.kind === 'assistant' && last.open)
   return <>
-    <button className={`gugu-button ${open ? 'hidden' : ''}`} onClick={() => setOpen(true)} title={t.guguOpenTitle}><Pigeon size={30} /><span>{t.askGugu}</span></button>
+    <GuguCompanion t={t} open={open} sending={sending} replyVersion={replyVersion} visible={companionVisible} onOpen={() => setOpen(true)} />
+    {open && <button className="gugu-backdrop" aria-label={t.closeChat} tabIndex={-1} onClick={() => setOpen(false)} />}
     <aside className={`gugu-panel ${open ? 'open' : ''}`} aria-hidden={!open}>
       <header className="gugu-head">
-        <Pigeon size={40} />
         <div><strong>{t.guguName}</strong><small>{t.guguTagline}</small></div>
         {/* Switching while Gugu answers would mix the reply into another chat. */}
         <button className={history ? 'on' : ''} onClick={toggleHistory} disabled={sending} aria-pressed={!!history}>{t.history}</button>
@@ -193,15 +209,10 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
           if (x.kind === 'user') return <div key={x.id ?? `u${i}`} className="bubble user">{x.text}</div>
           if (x.kind === 'assistant') return <div key={x.id ?? `a${i}`} className={`bubble gugu ${x.incomplete ? 'incomplete' : ''}`}>
             <Markdown text={x.text || ''} />{x.incomplete && <small className="gugu-cut">{t.replyCut}</small>}</div>
+          if (x.kind === 'article' && x.article) return <RecommendedArticle key={x.id ?? `article${i}`} t={t} article={x.article} subscribed={x.article.subscribed || subscribedURLs.has(x.article.feed_url || '')} onSubscribe={onSubscribe} />
+          if (!x.card) return null
           const c = x.card!
-          const done = c.subscribed || subscribedURLs.has(c.feed_url)
-          let host = ''
-          try { host = new URL(c.site_url || c.feed_url).host } catch { /* keep empty */ }
-          return <div key={x.id ?? `c${i}`} className="gugu-card">
-            <div className="gugu-card-top"><strong>{c.title || host}</strong>{host && <a href={c.site_url || c.feed_url} target="_blank" rel="noopener noreferrer">{host} ↗</a>}</div>
-            {c.reason && <p>{c.reason}</p>}
-            {done ? <span className="gugu-subscribed">{t.subscribedCheck}</span> : <button className="primary" onClick={() => onSubscribe(c.feed_url)}>{t.subscribe}</button>}
-          </div>
+          return <RecommendationCard key={x.id ?? `c${i}`} t={t} card={c} subscribed={c.subscribed || subscribedURLs.has(c.feed_url)} onSubscribe={onSubscribe} />
         })}
         {waiting && <div className="bubble gugu typing"><span /><span /><span /></div>}
       </div>

@@ -3,7 +3,7 @@ import { useSessionRequests } from '../useSessionRequests'
 import type { Entry, Filter } from '../types'
 
 type Scope = { filter: Filter; folderID: number | null; subID: number | null }
-type StateChange = { read?: boolean; starred?: boolean }
+type StateChange = { read?: boolean; starred?: boolean; later?: boolean }
 
 export function useEntries(report: (error: unknown) => void) {
   const { request } = useSessionRequests()
@@ -81,11 +81,11 @@ export function useEntries(report: (error: unknown) => void) {
 
   async function changeState(entry: Entry, patch: StateChange) {
     await request(`/entries/${entry.id}/state`, { method: 'PATCH', body: JSON.stringify(patch) })
-    const reloadNeeded = replacing.current
+    const reloadNeeded = replacing.current || (currentScope.current.filter === 'later' && patch.later === false)
     // A list fetched before this write must not overwrite the new state.
     invalidate()
     const starredAt = patch.starred ? new Date().toISOString() : null
-    const update = (old: Entry): Entry => ({ ...old, read: patch.read ?? old.read, starred_at: patch.starred === undefined ? old.starred_at : starredAt })
+    const update = (old: Entry): Entry => ({ ...old, read: patch.read ?? old.read, later_at: patch.later === undefined ? old.later_at : patch.later ? new Date().toISOString() : null, starred_at: patch.starred === undefined ? old.starred_at : starredAt })
     setEntries(old => old.map(e => e.id === entry.id ? update(e) : e))
     setSelected(old => old?.id === entry.id ? update(old) : old)
     if (reloadNeeded) await loadEntries()

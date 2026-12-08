@@ -1,3 +1,4 @@
+import { chooseSelect } from './test/select'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -20,6 +21,7 @@ beforeEach(() => {
     if (path === '/folders') return Response.json({ folders: [] })
     if (path === '/subscriptions/7' && init.method === 'DELETE') { subscribed = false; return new Response(null, { status: 204 }) }
     if (path === '/subscriptions') return Response.json({ subscriptions: subscribed ? [{ id: 7, feed_id: 1, folder_id: null, feed: { id: 1, title: 'Blog', url: 'https://example.test/feed', last_fetched_at: awaitingFeed ? null : '2026-01-01', last_error: '', disabled_at: null } }] : [] })
+    if (path === '/entries/mark-read') return new Response(null, { status: 204 })
     if (path === '/opml/import') { counts = 9; return Response.json({ added: 1, skipped: 0 }) }
     throw new Error(`Unexpected ${path}`)
   }))
@@ -31,9 +33,9 @@ it('ignores older filter responses', async () => {
   mount(); await screen.findByRole('heading', { name: 'Initial' })
   const old = deferred()
   list = async p => p.get('filter') === 'unread' ? old.promise : Response.json({ entries: [item(3, 'Starred result')], next_cursor: '' })
-  const bar = within(document.querySelector('.filterbar') as HTMLElement)
-  fireEvent.click(bar.getByRole('button', { name: t.filterUnread }))
-  fireEvent.click(bar.getByRole('button', { name: t.filterStarred }))
+  const bar = within(screen.getByRole('navigation', { name: t.reading }))
+  fireEvent.click(bar.getByRole('button', { name: new RegExp(t.unreadEntries) }))
+  fireEvent.click(bar.getByRole('button', { name: t.starredEntries }))
   await screen.findByRole('heading', { name: 'Starred result' })
   await act(async () => old.resolve(Response.json({ entries: [item(2, 'Old unread')], next_cursor: 'old' })))
   expect(screen.queryByRole('heading', { name: 'Old unread' })).toBeNull()
@@ -94,4 +96,135 @@ it('keeps polling and pagination consistent when a fetch is pending', async () =
   await act(async () => page.resolve(Response.json({ entries: [item(2, 'Stale page')], next_cursor: '' })))
   expect(screen.queryByRole('heading', { name: 'Stale page' })).toBeNull()
   expect(screen.getByRole('button', { name: t.loadMore })).toBeTruthy()
+})
+
+it('keeps global navigation exclusive and opens discovery on demand', async () => {
+  mount(); await screen.findByRole('heading', { name: 'Initial' })
+  expect(screen.queryByPlaceholderText(t.searchPlaceholder)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(t.unreadEntries) }))
+  await screen.findByRole('heading', { name: t.unreadEntries })
+  expect(screen.getByRole('button', { name: t.allEntries }).getAttribute('aria-current')).toBeNull()
+  expect(document.querySelectorAll('.sidebar [aria-current="page"]')).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Blog' }))
+  expect(document.querySelectorAll('.sidebar [aria-current="page"]')).toHaveLength(0)
+  expect(within(document.querySelector('.filterbar') as HTMLElement).getByRole('button', { name: t.filterAll }).className).toBe('selected')
+  fireEvent.click(screen.getByRole('button', { name: t.addTitle }))
+  expect(screen.getByPlaceholderText(t.searchPlaceholder)).toBeTruthy()
+})
+
+it('puts the letter in tools and read later in reading, keeping add subscription beside the subscription heading', async () => {
+  const fallback = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, init) => String(url).includes('/letter?') ? Response.json({ day: '2026-12-08', items: [], finished_at: null }) : fallback(url, init))
+  mount(); await screen.findByRole('heading', { name: 'Initial' })
+  const reading = within(screen.getByRole('navigation', { name: t.reading }))
+  const tools = within(screen.getByRole('navigation', { name: t.toolsLabel }))
+  expect(tools.queryByRole('button', { name: t.addTitle })).toBeNull()
+  fireEvent.click(reading.getByRole('button', { name: t.laterEntries }))
+  await screen.findByRole('heading', { name: t.laterEntries })
+  expect(paths.some(p => p.includes('filter=later'))).toBe(true)
+  fireEvent.click(tools.getByRole('button', { name: t.letterTitle }))
+  await screen.findByRole('heading', { name: t.letterEmptyTitle })
+  expect(document.querySelectorAll('.sidebar [aria-current="page"]')).toHaveLength(0)
+  fireEvent.click(reading.getByRole('button', { name: t.allEntries }))
+  expect(screen.queryByRole('heading', { name: t.letterTitle })).toBeNull()
+})
+
+it('discovers a source before subscribing and creates the chosen category only once on retry', async () => {
+  const fallback = vi.mocked(fetch).getMockImplementation()!
+  const writes: { url: string; body: any }[] = []
+  let created = false, attempts = 0
+  vi.mocked(fetch).mockImplementation(async (url, init = {}) => {
+    const path = String(url)
+    if (path.includes('/discover?')) return Response.json({ candidates: [{ url: 'https://new.test/rss', title: 'New blog' }] })
+    if (init.method === 'POST') {
+      const body = JSON.parse(init.body as string); writes.push({ url: path, body })
+      if (path === '/api/folders') { created = true; return Response.json({ id: 42, name: body.name }) }
+      if (path === '/api/subscriptions') return ++attempts === 1 ? Response.json({ error: 'Try again' }, { status: 500 }) : new Response(null, { status: 204 })
+    }
+    if (path === '/api/folders' && created) return Response.json({ folders: [{ id: 42, name: 'Design' }] })
+    return fallback(url, init)
+  })
+  mount(); await screen.findByRole('heading', { name: 'Initial' })
+  fireEvent.click(screen.getByRole('button', { name: t.addTitle }))
+  const url = screen.getByLabelText(t.addHint)
+  fireEvent.change(url, { target: { value: 'new.test' } })
+  fireEvent.submit(url.closest('form')!)
+  await screen.findByText('New blog')
+  expect(writes).toHaveLength(0)
+  await chooseSelect(screen.getByRole('combobox', { name: t.categoryLabel }), `＋ ${t.newCategory}`)
+  fireEvent.change(screen.getByLabelText(t.categoryName), { target: { value: ' Design ' } })
+  fireEvent.click(screen.getByRole('button', { name: t.createCategory }))
+  await screen.findByText(t.categoryCreated)
+  expect(writes).toEqual([{ url: '/api/folders', body: { name: 'Design' } }])
+  expect(screen.getByRole('combobox', { name: t.categoryLabel }).textContent).toContain('Design')
+  expect(within(document.querySelector('.sidebar') as HTMLElement).getByRole('button', { name: 'Design' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: t.confirmAdd }))
+  await screen.findByRole('alert')
+  expect(writes[0]).toEqual({ url: '/api/folders', body: { name: 'Design' } })
+  expect(writes[1].body).toEqual({ url: 'https://new.test/rss', folder_id: 42 })
+  fireEvent.click(screen.getByRole('button', { name: t.confirmAdd }))
+  await screen.findByRole('status')
+  expect(writes.filter(w => w.url === '/api/folders')).toHaveLength(1)
+  expect(writes[2].body.folder_id).toBe(42)
+})
+
+it('subscribes into an existing category without creating a new one', async () => {
+  const fallback = vi.mocked(fetch).getMockImplementation()!
+  const writes: any[] = []
+  vi.mocked(fetch).mockImplementation(async (url, init = {}) => {
+    if (String(url) === '/api/folders') return Response.json({ folders: [{ id: 8, name: 'Technology' }] })
+    if (String(url).includes('/discover?')) return Response.json({ candidates: [{ url: 'https://tech.test/rss', title: 'Tech blog' }] })
+    if (init.method === 'POST') { writes.push(JSON.parse(init.body as string)); return new Response(null, { status: 204 }) }
+    return fallback(url, init)
+  })
+  mount(); await screen.findByRole('heading', { name: 'Initial' })
+  fireEvent.click(screen.getByRole('button', { name: t.addTitle }))
+  fireEvent.change(screen.getByLabelText(t.addHint), { target: { value: 'tech.test' } })
+  fireEvent.click(screen.getByRole('button', { name: t.findFeeds }))
+  await screen.findByText('Tech blog')
+  await chooseSelect(screen.getByRole('combobox', { name: t.categoryLabel }), 'Technology')
+  fireEvent.click(screen.getByRole('button', { name: t.confirmAdd }))
+  await screen.findByRole('status')
+  expect(writes).toEqual([{ url: 'https://tech.test/rss', folder_id: 8 }])
+})
+
+it('dismisses success notices automatically and restarts the timer on repeated actions', async () => {
+  mount(); await screen.findByRole('heading', { name: 'Initial' })
+  vi.useFakeTimers()
+  try {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: t.markAllRead })) })
+    expect(screen.getByRole('status').textContent).toBe(t.markedRead)
+    expect(within(screen.getByRole('status')).queryByRole('button')).toBeNull()
+    await act(async () => { vi.advanceTimersByTime(2000) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: t.markAllRead })) })
+    await act(async () => { vi.advanceTimersByTime(2000) })
+    expect(screen.getByRole('status').textContent).toBe(t.markedRead)
+    await act(async () => { vi.advanceTimersByTime(1000) })
+    expect(screen.queryByRole('status')).toBeNull()
+  } finally { vi.useRealTimers() }
+})
+
+it('creates a category immediately without requiring a feed, and retains the form after a failed creation', async () => {
+  const fallback = vi.mocked(fetch).getMockImplementation()!
+  let attempts = 0
+  vi.mocked(fetch).mockImplementation(async (url, init = {}) => {
+    if (String(url) === '/api/folders' && init.method === 'POST') {
+      attempts++
+      return attempts === 1 ? Response.json({ error: 'Temporary failure' }, { status: 500 }) : Response.json({ id: 55, name: 'Travel' })
+    }
+    return fallback(url, init)
+  })
+  mount(); await screen.findByRole('heading', { name: 'Initial' })
+  fireEvent.click(screen.getByRole('button', { name: t.addTitle }))
+  await chooseSelect(screen.getByRole('combobox', { name: t.categoryLabel }), `＋ ${t.newCategory}`)
+  fireEvent.change(screen.getByLabelText(t.categoryName), { target: { value: 'Travel' } })
+  fireEvent.click(screen.getByRole('button', { name: t.createCategory }))
+  await screen.findByRole('alert')
+  expect((screen.getByLabelText(t.categoryName) as HTMLInputElement).value).toBe('Travel')
+  fireEvent.click(screen.getByRole('button', { name: t.createCategory }))
+  await screen.findByText(t.categoryCreated)
+  expect(within(document.querySelector('.sidebar') as HTMLElement).getByRole('button', { name: 'Travel' })).toBeTruthy()
+  expect(screen.getByRole('combobox', { name: t.categoryLabel }).textContent).toContain('Travel')
+  expect(screen.queryByLabelText(t.categoryName)).toBeNull()
+  expect(paths.some(path => path.startsWith('/discover?'))).toBe(false)
 })

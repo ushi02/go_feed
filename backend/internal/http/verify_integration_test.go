@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/ushi02/go_feed/backend/internal/fetcher"
@@ -52,6 +53,32 @@ func TestVerifyFeed(t *testing.T) {
 		v, err := svc.Verify(ctx, aliceID, site.URL+"/")
 		if err != nil || v.FeedURL != feed.URL() {
 			t.Fatalf("got %+v, %v", v, err)
+		}
+	})
+
+	t.Run("preview returns articles without subscription writes", func(t *testing.T) {
+		tables := []string{"subscriptions", "feeds", "entries", "user_entries"}
+		before := map[string]int64{}
+		for _, table := range tables {
+			var n int64
+			if err := database.Table(table).Count(&n).Error; err != nil {
+				t.Fatal(err)
+			}
+			before[table] = n
+		}
+		var preview subscription.Verified
+		alice.do("GET", "/api/subscriptions/preview?url="+url.QueryEscape(feed.URL()), nil, 200, &preview)
+		if len(preview.Articles) != 1 || preview.Articles[0].URL == "" {
+			t.Fatalf("missing article: %+v", preview)
+		}
+		for _, table := range tables {
+			var n int64
+			if err := database.Table(table).Count(&n).Error; err != nil {
+				t.Fatal(err)
+			}
+			if n != before[table] {
+				t.Fatalf("preview changed %s", table)
+			}
 		}
 	})
 

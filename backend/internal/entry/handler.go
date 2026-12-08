@@ -66,7 +66,7 @@ func (h *Handler) ListEntries(c *gin.Context) {
 		q.SubscriptionID = &id
 	}
 	switch q.Filter {
-	case "", "all", "unread", "starred":
+	case "", "all", "unread", "starred", "later":
 	default:
 		httpx.Fail(c, 400, "invalid filter")
 		return
@@ -126,12 +126,13 @@ func (h *Handler) UpdateEntryState(c *gin.Context) {
 	var req struct {
 		Read    *bool `json:"read"`
 		Starred *bool `json:"starred"`
+		Later   *bool `json:"later"`
 	}
-	if c.ShouldBindJSON(&req) != nil || (req.Read == nil && req.Starred == nil) {
-		httpx.Fail(c, 400, "read or starred is required")
+	if c.ShouldBindJSON(&req) != nil || (req.Read == nil && req.Starred == nil && req.Later == nil) {
+		httpx.Fail(c, 400, "read, starred or later is required")
 		return
 	}
-	err := h.svc.UpdateState(c.Request.Context(), httpx.UserID(c), id, req.Read, req.Starred)
+	err := h.svc.UpdateState(c.Request.Context(), httpx.UserID(c), id, req.Read, req.Starred, req.Later)
 	if errors.Is(err, ErrNotFound) {
 		httpx.Fail(c, 404, "entry not found in subscriptions")
 		return

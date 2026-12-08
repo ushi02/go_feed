@@ -20,15 +20,7 @@ Backend: Go (Gin, GORM), MySQL 8. Frontend: React + Vite + TypeScript. Deploymen
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  B[Browser] -->|HTTPS| C[Caddy]
-  C --> A[API<br/>Go + Gin<br/>also serves the React build]
-  A --> D[(MySQL 8)]
-  W[Worker<br/>Go] --> D
-  W -->|RSS / Atom / JSON Feed| S[Blogs]
-  A -->|chatbot| L[DeepSeek]
-```
+![Gugu Reader architecture: React web reader, Caddy, Go API and feed worker, MySQL, blog feeds, and DeepSeek](assets/architecture.png)
 
 Two Go programs share one database. The **API** answers the browser and never fetches feeds on a timer. The **worker** fetches feeds in the background and never talks to the browser.
 

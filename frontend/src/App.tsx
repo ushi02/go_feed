@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import Select from './components/Select'
 import Reader, { type User } from './Reader'
 import { useSessionRequests } from './useSessionRequests'
 import { errorText, initialLang, type Lang, langNames, langs, messages, saveLang } from './messages'
@@ -10,6 +11,13 @@ const githubLink = <a className="github-link" href="https://github.com/ushi02/go
 
 export default function App() {
   const { request } = useSessionRequests()
+  const [theme, setTheme] = useState<'system' | 'light' | 'dark'>(() => {
+    try { const saved = localStorage.getItem('gugu-theme'); return saved === 'light' || saved === 'dark' ? saved : 'system' } catch { return 'system' }
+  })
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try { localStorage.setItem('gugu-theme', theme) } catch { /* Storage may be unavailable. */ }
+  }, [theme])
   const [lang, setLang] = useState<Lang>(initialLang)
   const t = messages[lang]
   const [user, setUser] = useState<User | null>(null)
@@ -20,8 +28,8 @@ export default function App() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const switchLang = (next: Lang) => { setLang(next); saveLang(next) }
-  const langButton = <select className="lang-toggle" value={lang} onChange={e => switchLang(e.target.value as Lang)} aria-label={t.langLabel}>
-    {langs.map(l => <option key={l} value={l}>{langNames[l]}</option>)}</select>
+  const themeButton = <label className="theme-control"><span>{t.themeLabel}</span><Select label={t.themeLabel} value={theme} onChange={next => setTheme(next as 'system' | 'light' | 'dark')} options={[{ value: 'system', label: t.themeSystem }, { value: 'light', label: t.themeLight }, { value: 'dark', label: t.themeDark }]} /></label>
+  const langButton = <Select label={t.langLabel} value={lang} onChange={next => switchLang(next as Lang)} options={langs.map(l => ({ value: l, label: langNames[l] }))} />
 
   useEffect(() => { document.documentElement.lang = t.locale }, [t])
   useEffect(() => {
@@ -43,16 +51,17 @@ export default function App() {
   }
   if (!ready) return <div className="loading">{t.loading}</div>
   if (!user) return <main className="auth-page"><section className="auth-card">
-    <div className="auth-top"><span className="eyebrow">GUGU READER</span><span className="top-tools">{langButton}{githubLink}</span></div><h1>{t.authHeadline}</h1>
-    <p>{t.authIntro}</p>
+    <div className="auth-top"><div className="auth-brand"><img src="/icon-192.png" alt="" width="28" height="28" /><strong>Gugu Reader</strong></div><span className="top-tools">{githubLink}</span></div>
+    <h1>{loginMode === 'login' ? t.login : t.register}</h1>
     <form onSubmit={authenticate}>
-      <label>{t.username}<input value={username} onChange={e => setUsername(e.target.value)} minLength={3} required /></label>
-      <label>{t.password}<input type="password" value={password} onChange={e => setPassword(e.target.value)} minLength={8} required /></label>
+      <label>{t.username}<input autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} minLength={3} required /></label>
+      <label>{t.password}<input type="password" autoComplete={loginMode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={e => setPassword(e.target.value)} minLength={8} required /></label>
+      {error && <p className="error" role="alert">{error}</p>}
       <button className="primary" disabled={busy}>{loginMode === 'login' ? t.login : t.register}</button>
+      <button type="button" className="auth-secondary" disabled={busy} onClick={() => { setLoginMode(loginMode === 'login' ? 'register' : 'login'); setError('') }}>{loginMode === 'login' ? t.register : t.login}</button>
     </form>
-    <button className="text-button" onClick={() => setLoginMode(loginMode === 'login' ? 'register' : 'login')}>{loginMode === 'login' ? t.toRegister : t.toLogin}</button>
-    {error && <p className="error">{error}</p>}
+    <div className="auth-preferences"><label><span>{t.langLabel}</span>{langButton}</label>{themeButton}</div>
   </section></main>
 
-  return <Reader key={user.id} user={user} lang={lang} tools={<>{langButton}{githubLink}</>} logout={logout} />
+  return <Reader key={user.id} user={user} lang={lang} tools={githubLink} languageControl={<label className="language-control"><span>{t.langLabel}</span>{langButton}</label>} themeControl={themeButton} logout={logout} />
 }

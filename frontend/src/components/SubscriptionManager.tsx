@@ -1,6 +1,7 @@
 import type { Messages } from '../messages'
 import type { Folder, Subscription } from '../types'
 import Sheet from './Sheet'
+import Select from './Select'
 
 type Props = {
   t: Messages
@@ -26,10 +27,7 @@ export default function SubscriptionManager({ t, folders, subs, onClose, onRenam
     <h2>{t.feeds}</h2>
     {subs.map(subscription => <div className="manage-row" key={subscription.id}>
       <span>{subscription.feed.title || subscription.feed.url}</span>
-      <select value={subscription.folder_id ?? ''} onChange={e => onMoveSubscription(subscription, e.target.value ? Number(e.target.value) : null)}>
-        <option value="">{t.uncategorized}</option>
-        {folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-      </select>
+      <Select label={`${t.categoryLabel} · ${subscription.feed.title || subscription.feed.url}`} value={subscription.folder_id === null ? '' : String(subscription.folder_id)} onChange={value => onMoveSubscription(subscription, value ? Number(value) : null)} options={[{ value: '', label: t.uncategorized }, ...folders.map(folder => ({ value: String(folder.id), label: folder.name }))]} />
       <button onClick={() => onRemoveSubscription(subscription.id)}>{t.unsubscribe}</button>
     </div>)}
   </Sheet>

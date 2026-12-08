@@ -184,16 +184,28 @@ func fromLLM(conversationID, userID uint64, m llm.Message) Message {
 func items(stored []Message) []Item {
 	out := []Item{}
 	proposals := map[string]bool{}
+	articleCalls := map[string]bool{}
 	for i, m := range toLLM(stored) {
 		switch {
 		case m.Role == llm.RoleUser:
 			out = append(out, Item{ID: stored[i].ID, Kind: "user", Text: m.Content})
 		case m.Role == llm.RoleAssistant:
 			noteProposals(m, proposals)
+			for _, call := range m.ToolCalls {
+				if call.Function.Name == toolRecommendArticle {
+					articleCalls[call.ID] = true
+				}
+			}
 			if m.Content != "" {
 				out = append(out, Item{ID: stored[i].ID, Kind: "assistant", Text: m.Content, Incomplete: stored[i].Incomplete})
 			}
 		default:
+			if m.Role == llm.RoleTool && articleCalls[m.ToolCallID] {
+				var article ArticleRecommendation
+				if json.Unmarshal([]byte(m.Content), &article) == nil && article.URL != "" {
+					out = append(out, Item{ID: stored[i].ID, Kind: "article", Article: &article})
+				}
+			}
 			if c, ok := cardOf(m, proposals); ok {
 				out = append(out, Item{ID: stored[i].ID, Kind: "card", Card: &c})
 			}
@@ -204,9 +216,10 @@ func items(stored []Message) []Item {
 
 // Events receives a reply while it is being made. Any field may be nil.
 type Events struct {
-	Text  func(piece string) // answer text, already cleaned of made-up links
-	Break func()             // one part of the answer ended; the next text is a new part
-	Card  func(Card)         // a blog that just passed verification
+	Article func(ArticleRecommendation)
+	Text    func(piece string) // answer text, already cleaned of made-up links
+	Break   func()             // one part of the answer ended; the next text is a new part
+	Card    func(Card)         // a blog that just passed verification
 }
 
 // partFilter tells Events.Break when one model message's text has ended.
@@ -240,6 +253,12 @@ func (s *Service) Reply(ctx context.Context, userID uint64, history []llm.Messag
 			// A successful result is trusted from now on, also mid-turn.
 			for k := range knownURLs([]llm.Message{{Role: llm.RoleTool, Content: out}}) {
 				known[k] = true
+			}
+			if name == toolRecommendArticle && ev.Article != nil {
+				var article ArticleRecommendation
+				if json.Unmarshal([]byte(out), &article) == nil {
+					ev.Article(article)
+				}
 			}
 			if name == toolPropose && ev.Card != nil {
 				var c Card

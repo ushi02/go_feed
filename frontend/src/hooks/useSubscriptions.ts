@@ -34,10 +34,11 @@ export function useSubscriptions(report: (error: unknown) => void) {
   const stoppedCount = subs.filter(s => s.feed.disabled_at).length
   // Invalidate old directory responses as soon as a mutation starts; the
   // coordinator requests the authoritative directory after it succeeds.
-  async function mutate(path: string, init: RequestInit) {
+  async function mutate<T = unknown>(path: string, init: RequestInit) {
     revision.current++
-    await request(path, init)
+    const result = await request<T>(path, init)
     revision.current++
+    return result
   }
   async function refreshSubscription(id: number) {
     const sub = subs.find(s => s.id === id)
@@ -51,12 +52,17 @@ export function useSubscriptions(report: (error: unknown) => void) {
     revision.current++
     return result
   }
+  async function createFolder(name: string) {
+    const folder = await mutate<Folder>('/folders', { method: 'POST', body: JSON.stringify({ name }) })
+    setFolders(previous => [...previous.filter(item => item.id !== folder.id), folder])
+    return folder
+  }
   return {
     folders, subs, subscribedURLs, pendingCount, retryingCount, stoppedCount,
     waiting: pendingCount > 0 || Object.keys(refreshing).length > 0,
     refreshNav, refreshSubscription, importOPML,
     subscribe: (url: string, folderID: number | null) => mutate('/subscriptions', { method: 'POST', body: JSON.stringify({ url, folder_id: folderID }) }),
-    createFolder: (name: string) => mutate('/folders', { method: 'POST', body: JSON.stringify({ name }) }),
+    createFolder,
     renameFolder: (id: number, name: string) => mutate(`/folders/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
     deleteFolder: (id: number) => mutate(`/folders/${id}`, { method: 'DELETE' }),
     move: (id: number, folderID: number | null) => mutate(`/subscriptions/${id}`, { method: 'PATCH', body: JSON.stringify({ folder_id: folderID }) }),

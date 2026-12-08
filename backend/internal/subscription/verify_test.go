@@ -111,3 +111,27 @@ func TestVerifyFeedErrorsAndMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyPreviewArticles(t *testing.T) {
+	feeds := &feedStub{candidates: []fetcher.Candidate{{URL: "feed"}}, results: map[string]fetcher.Result{"feed": {
+		FinalURL: "https://blog.example/rss", Feed: &gofeed.Feed{Items: []*gofeed.Item{
+			nil, {Title: "Bad", Link: "javascript:alert(1)"},
+			{Title: "<b>Article</b>", Link: "/post", Description: "<p>Preview text</p>"},
+			{Title: "Duplicate", Link: "https://blog.example/post"},
+			{Link: "https://blog.example/2"}, {Link: "https://blog.example/3"}, {Link: "https://blog.example/4"}, {Link: "https://blog.example/5"}, {Link: "https://blog.example/6"},
+		}},
+	}}}
+	got, err := verifyFeed(context.Background(), &lookupStub{}, feeds, 1, "https://blog.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Articles) != 5 {
+		t.Fatalf("want 5 safe, distinct articles: %+v", got.Articles)
+	}
+	if got.Articles[0].URL != "https://blog.example/post" || got.Articles[0].Title != "Article" || got.Articles[0].Summary != "Preview text" {
+		t.Fatalf("bad preview: %+v", got.Articles[0])
+	}
+	if len(feeds.calls) != 1 {
+		t.Fatal("preview must reuse the verification fetch")
+	}
+}

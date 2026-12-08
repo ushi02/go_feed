@@ -64,3 +64,22 @@ it('allows pagination once articles load even while unread counts are pending', 
   })
   expect(result.current.entries.map(e => e.id)).toEqual([1, 2])
 })
+
+it('persists read-later state and removes an unsaved article from the later list', async () => {
+  let saved = false
+  const article = { id: 1, read: false, starred_at: null, later_at: null }
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (init.method === 'PATCH') { saved = JSON.parse(init.body as string).later; return new Response(null, { status: 204 }) }
+    if (url.includes('unread-counts')) return Response.json({ counts: {} })
+    const laterOnly = new URL(url, 'http://localhost').searchParams.get('filter') === 'later'
+    return Response.json({ entries: laterOnly && !saved ? [] : [{ ...article, later_at: saved ? '2026-12-08' : null }], next_cursor: '' })
+  }))
+  const { result } = renderHook(() => useEntries(vi.fn()))
+  await waitFor(() => expect(result.current.entries).toHaveLength(1))
+  await act(async () => { await result.current.changeState(result.current.entries[0], { later: true }) })
+  expect(result.current.entries[0].later_at).toBeTruthy()
+  act(() => result.current.setFilter('later'))
+  await waitFor(() => expect(result.current.entries).toHaveLength(1))
+  await act(async () => { await result.current.changeState(result.current.entries[0], { later: false }) })
+  expect(result.current.entries).toHaveLength(0)
+})
