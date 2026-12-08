@@ -33,3 +33,8 @@ frontend/dist/
 
 # Database dumps from the backup service
 backups/
+
+# Local handoff, interview notes, learning notes and draft artifacts.
+# Existing project documentation in docs/rss-reader remains tracked.
+/docs/
+/.archify/

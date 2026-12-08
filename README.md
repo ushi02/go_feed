@@ -42,7 +42,7 @@ Each module (`account`, `subscription`, `entry`, `search`, `chat`) is split into
 
 **Worker scheduling without a queue.** Workers claim due feeds with `SELECT ... FOR UPDATE SKIP LOCKED` plus a lease, so several workers never fetch the same feed. A goroutine pool caps concurrency at 8. Feeds with subscribers are fetched every 6 hours, pool-only feeds once a day. Fetches use conditional requests (ETag / Last-Modified). After 10 failures in a row (about a week with backoff), or right away on `410 Gone`, a feed is disabled. A manual refresh revives it.
 
-**Chinese full-text search in MySQL, not Elasticsearch.** `entries.search_text` (title + summary) has a `FULLTEXT ... WITH PARSER ngram` index. User input is turned into a boolean-mode query with operators stripped. At this size (about 22,000 articles) a separate search cluster would cost more to run than it gives back. See [docs/learning/full-text-search.html](docs/learning/full-text-search.html) (Chinese).
+**Chinese full-text search in MySQL, not Elasticsearch.** `entries.search_text` (title + summary) has a `FULLTEXT ... WITH PARSER ngram` index. User input is turned into a boolean-mode query with operators stripped. At this size (about 22,000 articles) a separate search cluster would cost more to run than it gives back.
 
 **SSRF protection for every outbound request.** All feed URLs are untrusted input. The fetcher checks the resolved IP at dial time, which also covers redirects and DNS rebinding, and it rejects private and loopback addresses. It also enforces timeouts and a response size limit.
 
@@ -114,7 +114,7 @@ backend/
     worker/               scheduling, bounded concurrency, cleanup
     llm/                  LLM client interface, DeepSeek implementation, test fake
     middleware/ httpx/ http/ db/
-docs/                     design notes, interview notes, problems met during development (Chinese)
+docs/rss-reader/          project design and deployment documentation
 ```
 
 ## Data source
