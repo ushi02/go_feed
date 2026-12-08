@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, apiError, errorText, type Lang, type Messages } from './messages'
+import { api, request } from './api'
+import { ApiError, errorText, type Lang, type Messages } from './messages'
 
 type Card = { feed_url: string; title: string; site_url: string; subscribed: boolean; reason: string }
 // open: an answer part still receiving text; a "break" event closes it.
 type Item = { id?: number; kind: 'user' | 'assistant' | 'card'; text?: string; card?: Card; incomplete?: boolean; open?: boolean }
 type Summary = { id: number; title: string; last_message_at: string }
-
-async function api(path: string, init: RequestInit = {}): Promise<Response> {
-  const res = await fetch(`/api${path}`, { credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...init })
-  if (!res.ok) throw await apiError(res)
-  return res
-}
 
 // readEvents parses server-sent events from a fetch response. EventSource
 // cannot be used: it only sends GET, and a message is a POST.
@@ -106,8 +101,7 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
   const [error, setError] = useState('')
   const bodyRef = useRef<HTMLDivElement>(null)
 
-  const load = (id = convID) => api(id ? `/chat?conversation_id=${id}` : '/chat')
-    .then(r => r.json() as Promise<{ conversation_id: number; items: Item[] }>)
+  const load = (id = convID) => request<{ conversation_id: number; items: Item[] }>(id ? `/chat?conversation_id=${id}` : '/chat')
     .then(d => { setConvID(d.conversation_id); setItems(d.items) })
     .catch(e => setError(errorText(t, e)))
   useEffect(() => { if (open && items === null) load() }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -138,8 +132,7 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
   async function newConversation() {
     if (sending) return
     try {
-      const res = await api('/chat/conversations', { method: 'POST' })
-      const { id } = await res.json() as { id: number }
+      const { id } = await request<{ id: number }>('/chat/conversations', { method: 'POST' })
       setConvID(id); setItems([]); setHistory(null); setError('')
     } catch (e) { setError(errorText(t, e)) }
   }
@@ -147,8 +140,8 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
   async function toggleHistory() {
     if (history) { setHistory(null); return }
     try {
-      const res = await api('/chat/conversations')
-      setHistory((await res.json() as { conversations: Summary[] }).conversations)
+      const data = await request<{ conversations: Summary[] }>('/chat/conversations')
+      setHistory(data.conversations)
     } catch (e) { setError(errorText(t, e)) }
   }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Chat from './Chat'
-import { apiError, errorText, initialLang, type Lang, langNames, langs, messages, saveLang } from './messages'
+import { request } from './api'
+import { errorText, initialLang, type Lang, langNames, langs, messages, saveLang } from './messages'
 
 type User = { id: number; username: string }
 type Folder = { id: number; name: string }
@@ -18,19 +19,6 @@ const githubLink = <a className="github-link" href="https://github.com/ushi02/go
 
 // feedState changes whenever the Worker finishes a fetch, successful or not.
 const feedState = (s: Subscription) => `${s.feed.last_fetched_at}|${s.feed.last_error}`
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    credentials: 'include',
-    headers: init.body instanceof FormData ? undefined : { 'Content-Type': 'application/json' },
-    ...init,
-  })
-  if (!res.ok) throw await apiError(res)
-  // Some successful responses have no body (204, and 202 from refresh), so
-  // parse JSON only when there is something to parse.
-  const text = await res.text()
-  return (text ? JSON.parse(text) : undefined) as T
-}
 
 // A panel that slides in from the right and leaves the same way. It plays the
 // exit animation first and only then tells the parent to remove it.
