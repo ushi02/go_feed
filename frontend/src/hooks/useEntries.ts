@@ -65,10 +65,15 @@ export function useEntries(report: (error: unknown) => void) {
       if (version !== revision.current) return
       setEntries(old => next ? [...new Map([...old, ...(data.entries || [])].map(e => [e.id, e])).values()] : data.entries || [])
       currentCursor.current = data.next_cursor || ''; setCursor(currentCursor.current)
-      if (!next) await refreshUnread()
     } catch (error) { if (version === revision.current) throw error }
     finally {
       if (version === revision.current) { paging.current = false; replacing.current = false }
+    }
+    // Unread counts do not own the pagination lock. A slow count response
+    // must neither block the next page nor unlock a page already in flight.
+    if (!next && version === revision.current) {
+      try { await refreshUnread() }
+      catch (error) { if (version === revision.current) throw error }
     }
   }, [request, invalidate, refreshUnread])
 

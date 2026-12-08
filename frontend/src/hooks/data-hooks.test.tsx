@@ -41,3 +41,26 @@ it('does not let old unread counts overwrite a newer refresh', async () => {
   await act(async () => old.resolve(Response.json({ counts: { 7: 1 } })))
   expect(result.current.unread).toEqual({ 7: 9 })
 })
+
+it('allows pagination once articles load even while unread counts are pending', async () => {
+  const counts = deferred(), page = deferred()
+  let pageCalls = 0
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('unread-counts')) return counts.promise
+    if (url.includes('cursor=')) { pageCalls++; return page.promise }
+    return Response.json({ entries: [{ id: 1 }], next_cursor: 'next' })
+  }))
+  const { result } = renderHook(() => useEntries(vi.fn()))
+  await waitFor(() => expect(result.current.cursor).toBe('next'))
+  let loading!: Promise<void>
+  act(() => { loading = result.current.loadEntries('next') })
+  expect(pageCalls).toBe(1)
+  await act(async () => counts.resolve(Response.json({ counts: {} })))
+  await act(async () => { await result.current.loadEntries('next') })
+  expect(pageCalls).toBe(1)
+  await act(async () => {
+    page.resolve(Response.json({ entries: [{ id: 2 }], next_cursor: '' }))
+    await loading
+  })
+  expect(result.current.entries.map(e => e.id)).toEqual([1, 2])
+})
