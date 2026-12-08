@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, request } from './api'
+import { isAbortError, useSessionRequests } from './useSessionRequests'
 import { ApiError, errorText, type Lang, type Messages } from './messages'
 
 type Card = { feed_url: string; title: string; site_url: string; subscribed: boolean; reason: string }
@@ -87,9 +87,10 @@ export function Pigeon({ size = 56 }: { size?: number }) {
   return <img className="pigeon" src="/icon-192.png" width={size} height={size} alt="" />
 }
 
-// open lives in App, so the sidebar can open the chat too.
+// open lives in Reader, so the sidebar can open the chat too.
 // Gugu answers in lang, the language picked on the page.
 export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscribe }: { t: Messages; lang: Lang; open: boolean; setOpen: (open: boolean) => void; subscribedURLs: Set<string>; onSubscribe: (url: string) => Promise<boolean> }) {
+  const { api, request } = useSessionRequests()
   const [items, setItems] = useState<Item[] | null>(null)
   // The conversation shown, sent with every message; 0 until the server names
   // one (a user who never chatted).
@@ -103,7 +104,7 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
 
   const load = (id = convID) => request<{ conversation_id: number; items: Item[] }>(id ? `/chat?conversation_id=${id}` : '/chat')
     .then(d => { setConvID(d.conversation_id); setItems(d.items) })
-    .catch(e => setError(errorText(t, e)))
+    .catch(e => { if (!isAbortError(e)) setError(errorText(t, e)) })
   useEffect(() => { if (open && items === null) load() }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }) }, [items, open])
 
@@ -122,6 +123,7 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
       })
       setItems(it => closeLast(it || []))
     } catch (e) {
+      if (isAbortError(e)) return
       // Reload from the server: it knows whether the message was stored
       // (a refused message, e.g. over the daily limit, is not).
       setError(errorText(t, e))
@@ -134,7 +136,7 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
     try {
       const { id } = await request<{ id: number }>('/chat/conversations', { method: 'POST' })
       setConvID(id); setItems([]); setHistory(null); setError('')
-    } catch (e) { setError(errorText(t, e)) }
+    } catch (e) { if (!isAbortError(e)) setError(errorText(t, e)) }
   }
 
   async function toggleHistory() {
@@ -142,7 +144,7 @@ export default function Chat({ t, lang, open, setOpen, subscribedURLs, onSubscri
     try {
       const data = await request<{ conversations: Summary[] }>('/chat/conversations')
       setHistory(data.conversations)
-    } catch (e) { setError(errorText(t, e)) }
+    } catch (e) { if (!isAbortError(e)) setError(errorText(t, e)) }
   }
 
   function openConversation(id: number) {
