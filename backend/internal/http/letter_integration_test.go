@@ -113,7 +113,13 @@ func TestDailyLetter(t *testing.T) {
 		}
 	}
 	// Simultaneous first opens converge, and tomorrow excludes read articles.
-	nextDay := now.AddDate(0, 0, 1).Format("2006-01-02")
+	// Derive tomorrow from the issue's local date, not UTC: after midnight
+	// in UTC+9, UTC tomorrow is still the current issue day.
+	issueDate, err := time.Parse("2006-01-02", issue.Day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextDay := issueDate.AddDate(0, 0, 1).Format("2006-01-02")
 	repo := letter.NewRepo(database)
 	var wg sync.WaitGroup
 	results := make(chan letter.Letter, 4)
